@@ -1,0 +1,141 @@
+<h1>Q2: AI-Based Resume Screening System (Refactoring)</h1>
+<div class="meta">Student Name: ____________ &nbsp;|&nbsp; Reg. Number: ____________ &nbsp;|&nbsp; Section/Program: ____________<br>
+Evaluated for CLO-2 (P4), GA-4 &nbsp;|&nbsp; Java 17, Maven 3.9, JUnit 5, Mockito 5, PMD 7</div>
+
+<div class="note"><b>About the starting code.</b> No source files came with the assignment text, so I wrote the "existing" system myself, in the shape the brief describes: one oversized class, duplicated checks, tight coupling and weak error handling. It is in <code>legacy/ResumeScreeningSystem.java</code> and I did not touch it after writing it. Everything below, including the PMD numbers and the failing behaviour, comes from running that file. If you have the real code, the same process applies to it.</div>
+
+<h1 style="font-size:16pt;margin-top:16px">1. The problems in the old code</h1>
+<p>The old system is a single class, <code>ResumeScreeningSystem</code>. Running it shows the problems the brief mentions:</p>
+{{img:screenshots/01-legacy-behaviour.png|Figure 1. Legacy behaviour. A resume with no skills is silently rejected, "Experience: lots" crashes into a stack trace and returns null, and an unknown job title scores zero without any warning.}}
+<ul>
+<li>A resume with no skills section returns <code>REJECT</code> and nobody learns why.</li>
+<li>A non-numeric experience value throws <code>NumberFormatException</code>, which is caught, printed with <code>printStackTrace()</code>, and turned into <code>null</code>. The caller gets <code>null</code> instead of a decision.</li>
+<li>The validation messages go to <code>System.out</code>, so there is no audit trail.</li>
+<li>A new job title needs a new <code>else if</code> in the middle of the biggest method.</li>
+</ul>
+
+<h2>2. Code smells found and how I fixed them</h2>
+<table>
+<tr><th>#</th><th>Smell</th><th>Where it showed up</th><th>Refactoring applied</th></tr>
+<tr><td>1</td><td><b>Long Method</b></td><td><code>screen()</code> is about 90 lines: it validates, parses skills, parses experience, scores, calls the model and decides.</td><td><i>Extract Method / Extract Class.</i> Now <code>CandidateValidator</code>, <code>ResumeValidator</code>, <code>KeywordResumeParser</code>, <code>WeightedScoreEvaluator</code> and <code>ScreeningService</code> each do one step. The longest method is under 20 lines.</td></tr>
+<tr><td>2</td><td><b>Duplicated Code</b></td><td>The name, email and file checks are written out in <code>screen()</code> and again in <code>screenBatch()</code>. The three skill-matching blocks repeat one pattern with different words.</td><td><i>Extract Method</i> into the two validators, and <i>Replace Conditional with Data</i>: skills are now a <code>Set</code> inside <code>JobCriteria</code>, and one loop matches them.</td></tr>
+<tr><td>3</td><td><b>Magic Numbers and Strings</b></td><td>20, 30, 5, 8, 10, 50, 75 and 50 scattered through the code, with ".pdf" and similar literals repeated.</td><td><i>Replace Magic Number with Constant.</i> Thresholds are <code>SHORTLIST_THRESHOLD</code> and <code>REVIEW_THRESHOLD</code>, weights are named constants, education points live in the <code>EducationLevel</code> enum, and extensions are one <code>Set</code>.</td></tr>
+<tr><td>4</td><td><b>Primitive Obsession</b></td><td>Name, email, file name and content travel as loose <code>String</code> parameters, and the job is a string compared with <code>equals</code>. Results are strings such as "SHORTLIST".</td><td><i>Introduce Parameter Object</i> and <i>Replace Type Code with Enum</i>: <code>Candidate</code>, <code>ResumeFile</code>, <code>JobCriteria</code>, <code>ParsedResume</code>, <code>ScreeningResult</code> and the <code>Decision</code> enum.</td></tr>
+<tr><td>5</td><td><b>Swallowed Exceptions / Error Codes</b></td><td><code>catch (Exception e) { e.printStackTrace(); }</code>, returning <code>null</code> or <code>"REJECT"</code> for every kind of problem.</td><td><i>Replace Error Code with Exception.</i> A small hierarchy under <code>ScreeningException</code>, plus an explicit failure policy (section 3).</td></tr>
+<tr><td>6</td><td><b>Tight Coupling / Hard-coded dependency</b></td><td><code>new AiModel()</code> inside <code>screen()</code>, so the AI call cannot be replaced or tested.</td><td><i>Extract Interface</i> (<code>AiEvaluator</code>, <code>ResumeParser</code>, <code>AuditTrail</code>) and <i>Dependency Injection</i> through the <code>ScreeningService</code> constructor.</td></tr>
+<tr><td>7</td><td><b>Poor Encapsulation</b></td><td>Public mutable fields <code>name</code>, <code>email</code>, <code>fileName</code>, <code>content</code> and <code>log</code>. They also make the object unsafe to share, because each call overwrites the last.</td><td><i>Encapsulate Field.</i> All model types are immutable records with validated or defensively copied state.</td></tr>
+</table>
+
+<h3>Abstraction, encapsulation, cohesion and coupling</h3>
+<p>The service depends on four interfaces or small classes and knows nothing about how any of them works. <code>WeightedScoreEvaluator</code> can be swapped for a real model client by changing one line in the wiring, and nothing else moves. The records copy their collections (<code>Set.copyOf</code>) so callers cannot change a resume after it has been parsed.</p>
+<table>
+<tr><th>Package</th><th>Responsibility</th></tr>
+<tr><td><code>model</code></td><td>Immutable data: Candidate, ResumeFile, Application, ParsedResume, JobCriteria, EducationLevel, Decision, ScreeningResult</td></tr>
+<tr><td><code>validation</code></td><td>CandidateValidator, ResumeValidator</td></tr>
+<tr><td><code>parser</code></td><td>ResumeParser (interface), KeywordResumeParser</td></tr>
+<tr><td><code>evaluation</code></td><td>AiEvaluator (interface), WeightedScoreEvaluator</td></tr>
+<tr><td><code>audit</code></td><td>AuditTrail (interface), LoggingAuditTrail</td></tr>
+<tr><td><code>exception</code></td><td>ScreeningException and four subclasses</td></tr>
+<tr><td><code>service</code></td><td>ScreeningService, the only class that knows the order of the steps</td></tr>
+</table>
+
+<h2>3. Defensive programming and error handling</h2>
+<h3>Validation</h3>
+<p><code>CandidateValidator</code> rejects blank names, names over 50 characters and emails that do not match a simple <code>user@domain.tld</code> pattern. <code>ResumeValidator</code> checks the extension (pdf, docx, txt, case-insensitive), then the length of the text (20 to 1,000,000 characters). The parser then requires a <code>Skills:</code> line with at least one skill and an <code>Experience: &lt;years&gt;</code> line. Education is optional.</p>
+<h3>Exceptions</h3>
+<table>
+<tr><th>Exception</th><th>Raised when</th></tr>
+<tr><td><code>InvalidCandidateException</code></td><td>name or email is invalid</td></tr>
+<tr><td><code>UnsupportedFormatException</code></td><td>file type is not pdf, docx or txt</td></tr>
+<tr><td><code>IncompleteResumeException</code></td><td>text too short or too long, or a mandatory section is missing</td></tr>
+<tr><td><code>EvaluationFailedException</code></td><td>the AI evaluator fails (wraps the original cause)</td></tr>
+</table>
+<p>They are checked exceptions on purpose. Every one of these is a normal business outcome that callers have to decide about, unlike a <code>NullPointerException</code>, which is a bug.</p>
+<h3>Assertions versus exceptions</h3>
+<p>I used exceptions for anything a user or another system can get wrong (bad input, an AI outage). I used <code>assert</code> only for things that would be a programming error: the evaluator's score must be between 0 and 100, and the service must never produce a result without a decision. The records use <code>Objects.requireNonNull</code> for the same reason. Surefire runs with assertions enabled.</p>
+<h3>Fail fast and fail safe</h3>
+<ul>
+<li><b>Fail fast:</b> <code>screen()</code> validates the candidate and the file before doing anything else, and throws at the first problem. Nothing is parsed or sent to the AI for an application that is already invalid (a test verifies this with <code>verifyNoInteractions</code>).</li>
+<li><b>Fail safe:</b> <code>screenAll()</code> never lets one application stop a batch. An invalid application becomes <code>REJECT</code> with the reason attached. An AI failure becomes <code>REVIEW</code>, so a person looks at it. I chose that because rejecting a candidate during a model outage would be unfair to them.</li>
+</ul>
+<h3>Logging and audit trail</h3>
+<p><code>AuditTrail</code> records <code>RECEIVED</code>, <code>DECIDED</code>, <code>REJECTED_INVALID</code> and <code>EVALUATION_FAILED</code> events with the candidate's email and a detail message. <code>LoggingAuditTrail</code> writes them through <code>java.util.logging</code> and keeps a copy in memory so tests and reviewers can inspect them. The old code used <code>System.out.println</code> and had no record of decisions at all.</p>
+{{img:screenshots/05-demo.png|Figure 2. The refactored system on a batch with good, weak, unsupported, incomplete and malformed applications. Every candidate gets a decision and a reason, and the audit trail covers all of them.}}
+
+<h2>4. Developer testing</h2>
+<h3>Results</h3>
+<p>79 JUnit 5 tests, all passing.</p>
+{{img:screenshots/03-test-results.png|Figure 3. Test run: 79 tests, 0 failures.}}
+<table>
+<tr><th>Test class</th><th>Tests</th><th>Technique</th></tr>
+<tr><td>CandidateValidatorTest</td><td>18</td><td>equivalence partitions and boundary values</td></tr>
+<tr><td>ResumeValidatorTest</td><td>16</td><td>equivalence partitions and boundary values</td></tr>
+<tr><td>KeywordResumeParserTest</td><td>12</td><td>complete, partial and malformed input</td></tr>
+<tr><td>WeightedScoreEvaluatorTest</td><td>12</td><td>boundary values on experience and skill counts</td></tr>
+<tr><td>ScreeningServiceTest</td><td>14</td><td>test doubles, decision thresholds, failure policy</td></tr>
+<tr><td>ScreeningIntegrationTest</td><td>7</td><td>real components wired together</td></tr>
+</table>
+
+<h3>Equivalence partitioning and boundary-value analysis</h3>
+<table>
+<tr><th>Input</th><th>Partitions</th><th>Boundary values tested</th></tr>
+<tr><td>Candidate name length</td><td>blank (invalid), 1 to 50 (valid), over 50 (invalid)</td><td>0, 1, 2, 49, 50, 51, 200</td></tr>
+<tr><td>Email</td><td>well-formed; no @; no user; no domain dot; contains spaces; double @</td><td>one representative of each partition</td></tr>
+<tr><td>File extension</td><td>supported (any case); unsupported; no extension; trailing dot; hidden file</td><td><code>cv.pdf</code>, <code>CV.PDF</code>, <code>cv.exe</code>, <code>cv</code>, <code>cv.</code>, <code>.hidden</code></td></tr>
+<tr><td>Resume length</td><td>under 20 (invalid), 20 to 1,000,000 (valid), over (invalid)</td><td>19, 20, 1,000,000, 1,000,001, plus empty and whitespace-only</td></tr>
+<tr><td>Years of experience (target 5)</td><td>below target, at target, above target</td><td>0, 4, 5, 6, 40</td></tr>
+<tr><td>Score to decision</td><td>REJECT below 50, REVIEW 50 to under 75, SHORTLIST 75 and up</td><td>0, 49.99, 50, 74.99, 75, 100</td></tr>
+</table>
+
+<h3>Test doubles (deliverable 4)</h3>
+<p><code>ScreeningServiceTest</code> uses all three kinds of double. The parser and evaluator are mocks and the audit trail is a spy. The one stub that is hand-written is <code>FixedParser</code>.</p>
+<table>
+<tr><th>Double</th><th>Where</th><th>What it proves</th></tr>
+<tr><td>Mock + stub (<code>@Mock ResumeParser</code>, <code>when(...).thenReturn(...)</code>)</td><td><code>thresholdBoundariesMapToDecisions</code></td><td>The service maps a score to a decision correctly, with no real parser or evaluator involved.</td></tr>
+<tr><td>Mock with <code>verify</code> and <code>ArgumentCaptor</code></td><td><code>parserOutputIsPassedToEvaluator</code></td><td>What the parser returns is exactly what the evaluator receives, and it is called once.</td></tr>
+<tr><td>Mock with <code>verifyNoInteractions</code> / <code>never()</code></td><td>invalid candidate, bad format, incomplete resume</td><td>Fail-fast works: the parser and the AI are never called for an invalid application.</td></tr>
+<tr><td>Mock throwing exceptions (<code>thenThrow</code>)</td><td><code>batchTurnsAiFailureIntoManualReviewAndKeepsGoing</code></td><td>An AI failure becomes REVIEW and the next application is still processed.</td></tr>
+<tr><td>Spy (<code>spy(new LoggingAuditTrail())</code>) and <code>InOrder</code></td><td><code>auditTrailRecordsReceivedAndDecidedInOrder</code></td><td>The real trail still works, while the test checks RECEIVED comes before DECIDED.</td></tr>
+<tr><td>Hand-written stub (<code>FixedParser</code>)</td><td><code>batchRejectsInvalidApplicationsWithReasonAndContinues</code></td><td>A plain class is simpler than a mock when the answer never changes.</td></tr>
+</table>
+<p>A typical test:</p>
+<pre>@Test
+void batchTurnsAiFailureIntoManualReviewAndKeepsGoing() throws Exception {
+    when(parser.parse(any())).thenReturn(PARSED);
+    when(evaluator.evaluate(any(), any()))
+            .thenThrow(new EvaluationFailedException("model timeout", new RuntimeException("503")))
+            .thenReturn(90.0);
+
+    List&lt;ScreeningResult&gt; results = service.screenAll(
+            List.of(new Application(SARA, CV), new Application(omar, CV)), JOB);
+
+    assertEquals(Decision.REVIEW, results.get(0).decision());
+    assertEquals(Decision.SHORTLIST, results.get(1).decision());
+    verify(audit).record(eq("EVALUATION_FAILED"), eq("sara@mail.com"), anyString());
+}</pre>
+
+<h3>Integration testing</h3>
+<p><code>ScreeningIntegrationTest</code> uses no mocks. It wires the real validators, parser, evaluator and audit trail and checks the results end to end: a strong candidate scores 98 and is shortlisted, a middle one scores 63 and goes to review, a weak one is rejected, and a mixed batch of five applications returns five results in order with the right reasons. It also checks that the audit trail has exactly one RECEIVED entry per application, and that an evaluator outage in the fully wired system ends in REVIEW. All 7 integration tests pass (see Figure 3).</p>
+
+<h2>5. Code-quality analysis</h2>
+<p>I used PMD 7 (through <code>maven-pmd-plugin</code>) with the ruleset in <code>pmd-ruleset.xml</code>. SonarQube needs its own server, which I did not have available, so PMD stands in for it. I ran it on the legacy class alone and on the refactored code with the same rules.</p>
+{{img:screenshots/02-pmd-legacy.png|Figure 4. PMD on the legacy class: 38 findings.}}
+{{img:screenshots/04-pmd-refactored.png|Figure 5. PMD on the refactored code: 0 findings.}}
+<table>
+<tr><th>Legacy finding (count)</th><th>How it was resolved</th></tr>
+<tr><td>CyclomaticComplexity (2), CognitiveComplexity, NPathComplexity, NcssCount</td><td>The long method was split up, so no method is complex any more.</td></tr>
+<tr><td>AvoidCatchingGenericException (2), AvoidPrintStackTrace (2), AvoidThrowingRawExceptionTypes</td><td>Specific checked exceptions, with the failure routed into the result and the audit trail.</td></tr>
+<tr><td>LiteralsFirstInComparisons (6), AvoidLiteralsInIfCondition (6), AvoidDuplicateLiterals</td><td>Constants, enums and sets instead of repeated literals and string comparisons.</td></tr>
+<tr><td>UseObjectForClearerAPI</td><td>Parameter objects (<code>Candidate</code>, <code>ResumeFile</code>, <code>Application</code>) replaced the long argument lists and string arrays.</td></tr>
+<tr><td>UseDiamondOperator, UnnecessaryImport, UnusedAssignment, UseLocaleWithCaseConversions</td><td>Cleaned up. Case conversion now uses <code>Locale.ROOT</code>, which also avoids the Turkish-locale "I" bug.</td></tr>
+<tr><td>SystemPrintln (9)</td><td>Library code uses the audit trail. The only <code>System.out</code> left is the demo class, which is suppressed with a comment.</td></tr>
+</table>
+<p>After the first refactor PMD still reported two <code>AvoidFieldNameMatchingMethodName</code> warnings in my new code (<code>EducationLevel.points</code> and <code>LoggingAuditTrail.entries</code>). I renamed the fields and the count went to zero.</p>
+
+<h2>6. One behaviour change to know about</h2>
+<p>The old code added <code>model.predict(content)</code> to every score, but that stub just returned <code>text.length() % 7</code>, which is noise, and it threw a raw <code>RuntimeException</code> on long text. I replaced it with the <code>AiEvaluator</code> interface and a deterministic <code>WeightedScoreEvaluator</code> as a stand-in, so scores differ slightly from the old code. A real model client would implement <code>AiEvaluator</code> and wrap its failures in <code>EvaluationFailedException</code>.</p>
+
+<h2>7. How to run</h2>
+<pre>mvn clean verify                               # compile, 79 tests, package
+java -jar target/resume-screening-1.0.0.jar    # batch demo
+mvn pmd:pmd                                    # static analysis with pmd-ruleset.xml</pre>

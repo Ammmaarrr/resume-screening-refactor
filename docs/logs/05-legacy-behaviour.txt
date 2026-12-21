@@ -1,0 +1,7 @@
+Sara (good)      -> SHORTLIST
+Ana (no skills)  -> REJECT
+java.lang.NumberFormatException: For input string: "lots"
+Bob (bad number) -> null
+[stdout noise] bad file
+Zed (.exe)       -> REJECT
+Cy (new job type)-> REJECT

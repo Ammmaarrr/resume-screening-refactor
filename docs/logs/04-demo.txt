@@ -1,0 +1,21 @@
+=== Screening for: Java Developer ===
+Sara Khan  SHORTLIST score= 98.0  score 98.0
+Omar Ali   REVIEW    score= 63.0  score 63.0
+Lena Fox   REJECT    score=  6.0  score 6.0
+Zed Park   REJECT    score= -1.0  Unsupported file format: .exe (allowed: [txt, docx, pdf])
+Ana Ruiz   REJECT    score= -1.0  Resume has no 'Skills:' section
+Bad Email  REJECT    score= -1.0  Candidate email is not valid: not-an-email
+
+=== Audit trail ===
+RECEIVED | sara@mail.com | file=sara.pdf
+DECIDED | sara@mail.com | SHORTLIST score=98.0
+RECEIVED | omar@mail.com | file=omar.docx
+DECIDED | omar@mail.com | REVIEW score=63.0
+RECEIVED | lena@mail.com | file=lena.txt
+DECIDED | lena@mail.com | REJECT score=6.0
+RECEIVED | zed@mail.com | file=zed.exe
+REJECTED_INVALID | zed@mail.com | Unsupported file format: .exe (allowed: [txt, docx, pdf])
+RECEIVED | ana@mail.com | file=ana.pdf
+REJECTED_INVALID | ana@mail.com | Resume has no 'Skills:' section
+RECEIVED | not-an-email | file=bad.txt
+REJECTED_INVALID | not-an-email | Candidate email is not valid: not-an-email

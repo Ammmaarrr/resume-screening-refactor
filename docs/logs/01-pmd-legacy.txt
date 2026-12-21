@@ -1,0 +1,17 @@
+  9  SystemPrintln
+  6  LiteralsFirstInComparisons
+  6  AvoidLiteralsInIfCondition
+  2  UseDiamondOperator
+  2  CyclomaticComplexity
+  2  AvoidCatchingGenericException
+  2  AvoidPrintStackTrace
+  1  UnnecessaryImport
+  1  UseObjectForClearerAPI
+  1  NcssCount
+  1  CognitiveComplexity
+  1  NPathComplexity
+  1  AvoidDuplicateLiterals
+  1  UseLocaleWithCaseConversions
+  1  UnusedAssignment
+  1  AvoidThrowingRawExceptionTypes
+TOTAL PMD violations: 38
